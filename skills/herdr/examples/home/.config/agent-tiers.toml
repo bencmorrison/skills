@@ -1,0 +1,53 @@
+# Which CLI and model serve each agent tier. Which tier a job needs is
+# ~/.claude/delegation-brief.md's call; this file only says what runs it.
+#
+# Each tier lists options in order. An agent picks the first option whose
+# cli matches its own, otherwise the first option, unless a use_for note
+# fits the job better or the user names one. Every option becomes the hc
+# template <tier>-<name>. Every tier needs at least one option.
+#
+#   cli      claude | codex | opencode | antigravity
+#   model    optional. Omitted, claude uses the model in
+#            ~/.claude/agents/<tier>.md; the others use their configured default.
+#            OpenCode 2.3 has no --model flag, so it can't take one.
+#   name     optional; defaults to cli. Needed to list one cli twice.
+#   args     optional; extra flags added to the launch command as written.
+#   use_for  optional; when to pick this option over the default.
+#
+# ask_first = true makes every launch of that tier need the user's yes.
+#
+# After editing, run the herdr skill's scripts/agent-tiers-sync.
+
+[staff]
+summary = "Staff engineer for high-stakes and ambiguous work: decisions that are costly to get wrong, problems without a clear shape, and anything senior escalates."
+ask_first = true
+options = [
+  { cli = "claude", model = "fable" },
+]
+
+[senior]
+summary = "Senior engineer for work that needs real judgement: planning and design, multi-file or cross-cutting implementation, Critical/High fixes, the primary reviewer, triage, and anything touching concurrency, data integrity or migrations."
+options = [
+  { cli = "claude", model = "opus" },
+  { cli = "codex" },
+  { cli = "opencode" },
+  { cli = "antigravity" },
+]
+
+[worker]
+summary = "Mid-level engineer for bounded judgement inside a slice the plan has already pinned down: tests for a specified behaviour, a single-file plan step, Medium/Low fixes, a PR body or ticket, exploration and code search, an additional reviewer on a bounded area."
+options = [
+  { cli = "claude", model = "sonnet" },
+  { cli = "codex" },
+  { cli = "opencode" },
+  { cli = "antigravity" },
+]
+
+[chore]
+summary = "Junior executor for fully specified work with no judgement in it: running a named build or test and reporting its output verbatim, applying exact fix text, mechanical renames and sweeps, collecting git/gh data, reading files to return excerpts."
+options = [
+  { cli = "claude", model = "haiku" },
+  { cli = "codex" },
+  { cli = "opencode" },
+  { cli = "antigravity" },
+]

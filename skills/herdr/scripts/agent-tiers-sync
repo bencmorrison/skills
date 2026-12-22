@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Generate the hc agent templates from ~/.config/agent-tiers.toml.
+
+Writes <tier>-<name>.md for every option into ~/.config/herdr-core/templates
+and removes templates it generated earlier that the config no longer lists.
+
+Where the shale dotfile manager provides the config, writes into the layer that
+holds it and runs `shale apply` instead. --config or --out turns that off.
+"""
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+if sys.version_info < (3, 11):
+    sys.exit("agent-tiers-sync: needs Python 3.11+ for tomllib; found %d.%d"
+             % sys.version_info[:2])
+import tomllib
+
+MARKER = "generated: agent-tiers-sync"
+NAME_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+CONFIG_REL = ".config/agent-tiers.toml"
+TEMPLATES_REL = ".config/herdr-core/templates"
+
+CLIS = {
+    "claude": {"label": "Claude Code", "model_flag": "--model"},
+    "codex": {"label": "Codex", "model_flag": "-m"},
+    "opencode": {"label": "OpenCode", "model_flag": None},
+    "antigravity": {"label": "Antigravity", "model_flag": "--model"},
+}
+
+COMMON_TAIL = (
+    "Report your result, or what blocks you, to your parent with `hc send` as "
+    "the reach line says. Don't start agents of your own unless the task "
+    "assigns it. Input without an `<hc from=…>` tag is the user typing in "
+    "your terminal: talk with them directly, then still report your result to "
+    "your parent."
+)
+
+
+def fail(msg):
+    sys.exit(f"agent-tiers-sync: {msg}")
+
+
+def base_command(cli, tier):
+    if cli == "claude":
+        return f"claude --agent {tier}"
+    if cli == "codex":
+        return "codex --no-daemon"
+    if cli == "opencode":
+        return "opencode"
+    return "agy"
+
+
+def body(cli, tier):
+    if cli == "claude":
+        return ("You are an hc child agent. Read `~/.claude/subagent-brief.md` "
+                "before starting; nothing loads it for you. " + COMMON_TAIL)
+    return (f"You are an hc child agent working as the {tier} tier. Before "
+            "starting, read `~/.claude/subagent-brief.md`, then the role text "
+            f"in `~/.claude/agents/{tier}.md` (ignore its frontmatter); nothing "
+            "loads either for you. " + COMMON_TAIL)
+
+
+def render(config):
+    """Return {filename: text} for every option in the config."""
+    out = {}
+    if not isinstance(config, dict) or not config:
+        fail("config has no tiers")
+    for tier, spec in config.items():
+        if not NAME_RE.match(tier):
+            fail(f"tier name {tier!r} must be lowercase letters, digits and dashes")
+        if not isinstance(spec, dict):
+            fail(f"tier {tier!r} must be a table")
+        summary = spec.get("summary", "").strip()
+        ask_first = spec.get("ask_first", False)
+        options = spec.get("options")
+        if not options:
+            fail(f"tier {tier!r} has no options")
+        for opt in options:
+            cli = opt.get("cli")
+            if cli not in CLIS:
+                fail(f"tier {tier!r}: unknown cli {cli!r}; use one of {', '.join(CLIS)}")
+            name = opt.get("name", cli)
+            if not NAME_RE.match(name):
+                fail(f"tier {tier!r}: option name {name!r} must be lowercase letters, digits and dashes")
+            model = opt.get("model")
+            command = base_command(cli, tier)
+            if model:
+                flag = CLIS[cli]["model_flag"]
+                if flag is None:
+                    fail(f"tier {tier!r}: {cli} has no model flag, so option {name!r} can't set model")
+                command += f" {flag} {model}"
+            args = opt.get("args", "")
+            if not isinstance(args, str) or "\n" in args:
+                fail(f"tier {tier!r}: args for option {name!r} must be a one-line string")
+            if args.strip():
+                command += f" {args.strip()}"
+            filename = f"{tier}-{name}.md"
+            if filename in out:
+                fail(f"tier {tier!r}: two options named {name!r}; give one a distinct name")
+            if model:
+                on = f"on {model}"
+            elif cli == "claude":
+                on = f"on the model set in ~/.claude/agents/{tier}.md"
+            else:
+                on = "on its configured default model"
+            desc = f"{CLIS[cli]['label']} as the {tier} tier, {on}. {summary}"
+            if opt.get("use_for"):
+                desc += f" Pick this option for: {opt['use_for'].strip()}"
+            if ask_first:
+                desc += " Ask the user before each launch."
+            desc = " ".join(desc.split())
+            out[filename] = (
+                f"---\nname: {tier}-{name}\ndescription: {desc}\n"
+                f"command: {command}\n{MARKER}\n---\n\n{body(cli, tier)}\n"
+            )
+    return out
+
+
+def is_generated(path):
+    try:
+        head = path.read_text().split("\n---", 1)[0]
+    except OSError:
+        return False
+    return MARKER in head.splitlines()
+
+
+def layer_config_path():
+    try:
+        res = subprocess.run(["shale", "which", CONFIG_REL],
+                             capture_output=True, text=True)
+    except FileNotFoundError:
+        return None
+    for line in res.stdout.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0] == "winner":
+            return Path(parts[2])
+    return None
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--config", type=Path, help=f"config file (default: ~/{CONFIG_REL})")
+    ap.add_argument("--out", type=Path, help=f"templates folder (default: ~/{TEMPLATES_REL})")
+    args = ap.parse_args()
+
+    layer_config = None
+    if args.config is None and args.out is None:
+        layer_config = layer_config_path()
+    if layer_config:
+        config_path = layer_config
+        out_dir = Path(str(layer_config).removesuffix(CONFIG_REL)) / TEMPLATES_REL
+    else:
+        config_path = args.config or Path.home() / CONFIG_REL
+        out_dir = args.out or Path.home() / TEMPLATES_REL
+
+    try:
+        with open(config_path, "rb") as f:
+            config = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        fail(f"can't read {config_path}: {e}")
+
+    files = render(config)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for path in sorted(out_dir.glob("*.md")):
+        if path.name not in files and is_generated(path):
+            path.unlink()
+            print(f"removed {path.name}")
+    for name, text in files.items():
+        path = out_dir / name
+        if path.exists() and not is_generated(path):
+            fail(f"{path} exists and wasn't generated; move it aside first")
+        if not path.exists() or path.read_text() != text:
+            path.write_text(text)
+            print(f"wrote   {name}")
+
+    if layer_config:
+        res = subprocess.run(["shale", "apply"])
+        if res.returncode != 0:
+            fail("shale apply failed; run shale doctor")
+
+
+if __name__ == "__main__":
+    main()
