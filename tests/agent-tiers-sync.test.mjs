@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -110,47 +110,12 @@ options = [{ cli = "codex", args = ${args} }]`);
   }
 });
 
-function homeWithConfig(t, prefix) {
-  const dir = mkdtempSync(join(tmpdir(), "agent-tiers-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  mkdirSync(join(dir, prefix, ".config"), { recursive: true });
-  mkdirSync(join(dir, "bin"));
-  writeFileSync(join(dir, prefix, ".config/agent-tiers.toml"), '[chore]\noptions = [{ cli = "claude" }]\n');
-  return dir;
-}
-
-function runIn(home) {
-  const python = spawnSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).stdout.trim();
-  return spawnSync(python, [script], { encoding: "utf8", env: { HOME: home, PATH: join(home, "bin") } });
-}
-
-function fakeShale(home, whichOutput) {
-  const path = join(home, "bin/shale");
-  writeFileSync(path, `#!/bin/sh\nif [ "$1" = which ]; then echo "${whichOutput}"; else echo "$1" > "$HOME/shale-ran"; fi\n`);
-  chmodSync(path, 0o755);
-}
-
-test("without shale, the home folder is used", (t) => {
-  const home = homeWithConfig(t, ".");
-  const run = runIn(home);
+test("by default, it reads and writes in the home folder", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "agent-tiers-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  mkdirSync(join(home, ".config"));
+  writeFileSync(join(home, ".config/agent-tiers.toml"), '[chore]\noptions = [{ cli = "claude" }]\n');
+  const run = spawnSync(script, { encoding: "utf8", env: { ...process.env, HOME: home } });
   assert.equal(run.status, 0, run.stderr);
   assert.ok(existsSync(join(home, ".config/herdr-core/templates/chore-claude.md")));
-});
-
-test("with shale providing the config, its layer is used and applied", (t) => {
-  const home = homeWithConfig(t, "layer");
-  fakeShale(home, `winner agents ${join(home, "layer/.config/agent-tiers.toml")}`);
-  const run = runIn(home);
-  assert.equal(run.status, 0, run.stderr);
-  assert.ok(existsSync(join(home, "layer/.config/herdr-core/templates/chore-claude.md")));
-  assert.equal(readFileSync(join(home, "shale-ran"), "utf8").trim(), "apply");
-});
-
-test("with shale not providing the config, the home folder is used", (t) => {
-  const home = homeWithConfig(t, ".");
-  fakeShale(home, "no layer provides it");
-  const run = runIn(home);
-  assert.equal(run.status, 0, run.stderr);
-  assert.ok(existsSync(join(home, ".config/herdr-core/templates/chore-claude.md")));
-  assert.ok(!existsSync(join(home, "shale-ran")));
 });

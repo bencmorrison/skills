@@ -3,13 +3,9 @@
 
 Writes <tier>-<name>.md for every option into ~/.config/herdr-core/templates
 and removes templates it generated earlier that the config no longer lists.
-
-Where the shale dotfile manager provides the config, writes into the layer that
-holds it and runs `shale apply` instead. --config or --out turns that off.
 """
 import argparse
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -127,34 +123,14 @@ def is_generated(path):
     return MARKER in head.splitlines()
 
 
-def layer_config_path():
-    try:
-        res = subprocess.run(["shale", "which", CONFIG_REL],
-                             capture_output=True, text=True)
-    except FileNotFoundError:
-        return None
-    for line in res.stdout.splitlines():
-        parts = line.split(None, 2)
-        if len(parts) == 3 and parts[0] == "winner":
-            return Path(parts[2])
-    return None
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--config", type=Path, help=f"config file (default: ~/{CONFIG_REL})")
     ap.add_argument("--out", type=Path, help=f"templates folder (default: ~/{TEMPLATES_REL})")
     args = ap.parse_args()
 
-    layer_config = None
-    if args.config is None and args.out is None:
-        layer_config = layer_config_path()
-    if layer_config:
-        config_path = layer_config
-        out_dir = Path(str(layer_config).removesuffix(CONFIG_REL)) / TEMPLATES_REL
-    else:
-        config_path = args.config or Path.home() / CONFIG_REL
-        out_dir = args.out or Path.home() / TEMPLATES_REL
+    config_path = args.config or Path.home() / CONFIG_REL
+    out_dir = args.out or Path.home() / TEMPLATES_REL
 
     try:
         with open(config_path, "rb") as f:
@@ -175,11 +151,6 @@ def main():
         if not path.exists() or path.read_text() != text:
             path.write_text(text)
             print(f"wrote   {name}")
-
-    if layer_config:
-        res = subprocess.run(["shale", "apply"])
-        if res.returncode != 0:
-            fail("shale apply failed; run shale doctor")
 
 
 if __name__ == "__main__":

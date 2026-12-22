@@ -79,7 +79,3 @@ The examples are my own preferences with the personal parts removed. Edit them t
 ```
 
 `--search` turns on live web search. `--approve-for-me` sends Codex's approval requests to automatic review instead of to you, so it's off unless you add it.
-
-## Using shale
-
-If [shale](https://github.com/bencmorrison/shale) manages `~/.config/agent-tiers.toml`, `agent-tiers-sync` writes the templates into the same layer and runs `shale apply`. Pass `--config` or `--out` to skip that.
